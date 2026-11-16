@@ -217,7 +217,8 @@ function parseInput(text){
     let obj=null; try{ obj=JSON.parse(j); }catch(e){}
     const geoms=[]; if(obj) collectGeoms(obj, geoms);
     if(geoms.length) addGeoms(geoms, polys);
-    else polys.push(...parsePolysText(j));
+    // 普通 JSON 对象（例如属性 {"area_m2":...}）不是坐标，跳过
+    else if(!(obj && typeof obj==='object' && !Array.isArray(obj))) polys.push(...parsePolysText(j));
   }
   if(plain.trim()) polys.push(...parsePolysText(plain));
   return polys;

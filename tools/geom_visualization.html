@@ -366,7 +366,10 @@ const WKT_KW = /\b(?:MULTI)?(?:POINT|LINESTRING|POLYGON)\b/i;
 function splitLabel(row){
   const m = row.match(WKT_KW);
   if(!m || m.index===0) return { label:'', body:row };
-  const label = row.slice(0, m.index).trim();
+  let label = row.slice(0, m.index).trim();
+  // 元组行 "(77, 198107, '198107_0', 'POLYGON ((...))', ...)"：去掉引号、末尾分隔符和未闭合的前导括号
+  label = label.replace(/['"]/g,'').replace(/[\s,(]+$/,'');
+  if(label.startsWith('(') && (label.match(/\(/g)||[]).length > (label.match(/\)/g)||[]).length) label = label.slice(1).trim();
   // "[LINESTRING (...), ...]" 这类列表的前导括号不算标签
   return { label: /^[\[(\s,]*$/.test(label) ? '' : label, body: row.slice(m.index) };
 }
@@ -406,8 +409,10 @@ function parseLinesText(text){
 function parsePolysText(text){
   const polys=[];
   text.split(/\n/).map(s=>s.trim()).filter(Boolean).forEach(line=>{
-    splitWkt(splitLabel(line).body).forEach(row=>{
+    const { label, body } = splitLabel(line);
+    splitWkt(body).forEach(row=>{
       const rings=[];
+      if(label) rings.label=label;
       const inner = row.match(/\(([^()]*)\)/g);
       if(inner && inner.length){
         inner.forEach(g=>{ const c=coords(g); if(c.length>=3) rings.push(c); });
@@ -438,7 +443,8 @@ function parseInput(text, kind){
     let obj=null; try{ obj=JSON.parse(j); }catch(e){}
     const geoms=[]; if(obj) collectGeoms(obj, geoms);
     if(geoms.length) addGeoms(geoms, res);
-    else legacy(j);   // 不是 GeoJSON（例如 [lon,lat] 裸数组、或还没输入完整的片段）
+    // 普通 JSON 对象（例如属性 {"area_m2":...}）不是坐标，跳过
+    else if(!(obj && typeof obj==='object' && !Array.isArray(obj))) legacy(j);   // [lon,lat] 裸数组、或还没输入完整的片段
   }
   legacy(plain);
   return res;
@@ -564,6 +570,7 @@ function render(){
       const nv = vtxCount(rings[0]);
       const html = `<div class="geom-popup">`
         + `<b>面 ${i+1}</b><span class="sub">（${nv} 个顶点${holes}）</span>`
+        + (rings.label ? `<div class="sub">${escHtml(rings.label)}</div>` : '')
         + `<div class="row"><span class="k">面积</span><span class="v">${fmtArea(ms.area)}</span></div>`
         + `<div class="row"><span class="k">周长</span><span class="v">${fmtLen(ms.perimeter)}</span></div>`
         + `</div>`;
