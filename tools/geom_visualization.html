@@ -185,6 +185,7 @@ const Panel = L.Control.extend({
       <div class="sep"></div>
       <label><input type="checkbox" id="tg-ptnum" checked>点序号</label>
       <label><input type="checkbox" id="tg-vtx">线/面顶点序号</label>
+      <label><input type="checkbox" id="tg-fill" checked>面填充阴影</label>
       <label><input type="checkbox" id="fit" checked>自动缩放</label>
       <label><input type="checkbox" id="swap">坐标为 纬度,经度</label>
       <div id="msg" class="msg"></div>`;
@@ -535,6 +536,7 @@ function render(){
   try{
     const showPtNum=document.getElementById('tg-ptnum').checked;
     const showVtx=document.getElementById('tg-vtx').checked;
+    const showFill=document.getElementById('tg-fill').checked;
 
     const rp=parseInput(tp.value,'point'), rl=parseInput(tl.value,'line'), ra=parseInput(ta.value,'poly');
     // 某个框有内容但一个图形都没解析出来 -> 标红提示
@@ -574,7 +576,9 @@ function render(){
         + `<div class="row"><span class="k">面积</span><span class="v">${fmtArea(ms.area)}</span></div>`
         + `<div class="row"><span class="k">周长</span><span class="v">${fmtLen(ms.perimeter)}</span></div>`
         + `</div>`;
-      const pg=L.polygon(rings, polyStyle).bindPopup(html).addTo(groups.poly);
+      // 不填充时透明度设为 0（仍保留 fill，点面内部也能弹出面积/周长）
+      const style = { ...polyStyle, fillOpacity: showFill ? polyStyle.fillOpacity : 0 };
+      const pg=L.polygon(rings, style).bindPopup(html).addTo(groups.poly);
       if(showVtx) rings.forEach(r=>addVtxLabels(r, groups.poly, 'vtx-poly', true));
       bounds.extend(pg.getBounds()); total++;
     });
@@ -595,7 +599,7 @@ let _t=null;
 const scheduleRender=()=>{ clearTimeout(_t); _t=setTimeout(render, 350); };
 ['ta-point','ta-line','ta-poly'].forEach(id=>document.getElementById(id).addEventListener('input', scheduleRender));
 // 选项变化立即重绘
-['fit','swap','tg-ptnum','tg-vtx'].forEach(id=>document.getElementById(id).addEventListener('change', render));
+['fit','swap','tg-ptnum','tg-vtx','tg-fill'].forEach(id=>document.getElementById(id).addEventListener('change', render));
 
 render();
 
