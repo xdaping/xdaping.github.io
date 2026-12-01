@@ -185,7 +185,7 @@ const Panel = L.Control.extend({
       <div class="sep"></div>
       <label><input type="checkbox" id="tg-ptnum" checked>点序号</label>
       <label><input type="checkbox" id="tg-vtx">线/面顶点序号</label>
-      <label><input type="checkbox" id="tg-fill" checked>面填充阴影</label>
+      <label><input type="checkbox" id="tg-fill">面填充阴影</label>
       <label><input type="checkbox" id="fit" checked>自动缩放</label>
       <label><input type="checkbox" id="swap">坐标为 纬度,经度</label>
       <div id="msg" class="msg"></div>`;
@@ -528,6 +528,7 @@ function addVtxLabels(verts, group, cls, closed){
   }
 }
 
+let lastGeom = { pts:[], lines:[], polys:[], showFill:false };
 function render(){
   const tp=document.getElementById('ta-point'), tl=document.getElementById('ta-line'), ta=document.getElementById('ta-poly');
   Object.values(groups).forEach(g=>g.clearLayers());
@@ -548,6 +549,7 @@ function render(){
     const pts   = [...rp.points, ...rl.points, ...ra.points];
     const lines = [...rp.lines,  ...rl.lines,  ...ra.lines];
     const polys = [...rp.polys,  ...rl.polys,  ...ra.polys];
+    lastGeom = { pts, lines, polys, showFill };   // 供截图重绘
 
     pts.forEach((ll,i)=>{
       const m=L.circleMarker(ll, pointStyle)
@@ -753,6 +755,112 @@ document.getElementById('draw-clear').addEventListener('click', ()=>{
   if(drawing) finishDraw();
   clearDraw();
 });
+
+/* ============ 截图：按范围最大的面（外框矩形）裁剪导出 PNG ============ */
+// 外接矩形面积最大的面视为截图范围
+function captureBounds(){
+  let best=null, bestArea=-1;
+  for(const rings of lastGeom.polys){
+    const b=L.latLngBounds(rings[0]);
+    const a=(b.getNorth()-b.getSouth())*(b.getEast()-b.getWest());
+    if(a>bestArea){ bestArea=a; best={ bounds:b, rings }; }
+  }
+  return best;
+}
+function tileUrl(layer, x, y, z){
+  const subs = layer.options.subdomains;
+  const s = subs && subs.length ? subs[Math.abs(x+y) % subs.length] : '';
+  return L.Util.template(layer._url, L.extend({}, layer.options, { s, x, y, z, r:'' }));
+}
+function loadImg(url){
+  return new Promise(res=>{
+    const img=new Image(); img.crossOrigin='anonymous';
+    img.onload=()=>res(img); img.onerror=()=>res(null);
+    img.src=url;
+  });
+}
+async function takeScreenshot(btn){
+  const frame=captureBounds();
+  if(!frame){ alert('面 (Polygon / AOI) 里没有可用作截图范围的矩形'); return; }
+  const bounds=frame.bounds;
+  // 按当前看到的缩放级别取瓦片；画布过大时逐级降低
+  let z=Math.min(Math.round(map.getZoom()), currentBase.options.maxZoom||19);
+  let tl, br;
+  for(;;){
+    tl=map.project(bounds.getNorthWest(), z); br=map.project(bounds.getSouthEast(), z);
+    if(Math.max(br.x-tl.x, br.y-tl.y) <= 4096 || z<=1) break;
+    z--;
+  }
+  const W=Math.max(1,Math.round(br.x-tl.x)), H=Math.max(1,Math.round(br.y-tl.y));
+  const cv=document.createElement('canvas'); cv.width=W; cv.height=H;
+  const ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H);
+
+  btn.classList.add('active');
+  // 底图瓦片
+  const TS=256, n=2**z, jobs=[];
+  for(let ty=Math.floor(tl.y/TS); ty<=Math.floor(br.y/TS); ty++){
+    if(ty<0 || ty>=n) continue;
+    for(let tx=Math.floor(tl.x/TS); tx<=Math.floor(br.x/TS); tx++){
+      const wx=((tx%n)+n)%n;
+      jobs.push(loadImg(tileUrl(currentBase, wx, ty, z)).then(img=>({img, dx:tx*TS-tl.x, dy:ty*TS-tl.y})));
+    }
+  }
+  const tiles=await Promise.all(jobs);
+  let failed=0;
+  tiles.forEach(t=>{ if(t.img) ctx.drawImage(t.img, t.dx, t.dy, TS, TS); else failed++; });
+
+  // 矢量图形（按图层显隐与样式重绘）
+  const px = ll => { const p=map.project(L.latLng(ll[0],ll[1]), z); return [p.x-tl.x, p.y-tl.y]; };
+  const path = (pts, close) => { pts.forEach((ll,i)=>{ const [x,y]=px(ll); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); if(close) ctx.closePath(); };
+  ctx.lineJoin='round'; ctx.lineCap='round';
+  if(map.hasLayer(groups.poly)) lastGeom.polys.forEach(rings=>{
+    if(rings===frame.rings) return;   // 截图外框本身不画
+    ctx.beginPath(); rings.forEach(r=>path(r,true));
+    if(lastGeom.showFill){ ctx.globalAlpha=polyStyle.fillOpacity; ctx.fillStyle=polyStyle.fillColor; ctx.fill('evenodd'); }
+    ctx.globalAlpha=1; ctx.strokeStyle=polyStyle.color; ctx.lineWidth=polyStyle.weight; ctx.stroke();
+  });
+  if(map.hasLayer(groups.line)) lastGeom.lines.forEach(c=>{
+    ctx.beginPath(); path(c,false);
+    ctx.globalAlpha=lineStyle.opacity; ctx.strokeStyle=lineStyle.color; ctx.lineWidth=lineStyle.weight; ctx.stroke();
+    ctx.globalAlpha=1;
+  });
+  if(map.hasLayer(groups.point)) lastGeom.pts.forEach(ll=>{
+    const [x,y]=px(ll);
+    ctx.beginPath(); ctx.arc(x,y,pointStyle.radius,0,Math.PI*2);
+    ctx.fillStyle=pointStyle.fillColor; ctx.fill();
+    ctx.strokeStyle=pointStyle.color; ctx.lineWidth=pointStyle.weight; ctx.stroke();
+  });
+  btn.classList.remove('active');
+
+  cv.toBlob(blob=>{
+    if(!blob){ alert('截图失败'); return; }
+    const d=new Date(), p2=v=>String(v).padStart(2,'0');
+    const name=`screenshot_${d.getFullYear()}${p2(d.getMonth()+1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+    msg.className = failed ? 'msg bad' : 'msg ok';
+    msg.textContent = `已截图 ${W}×${H}（z${z}）` + (failed ? `，${failed} 个瓦片加载失败` : '');
+  }, 'image/png');
+}
+
+const ShotCtl = L.Control.extend({
+  options:{ position:'topright' },
+  onAdd:function(){
+    const d = L.DomUtil.create('div','leaflet-bar ruler-ctl');
+    d.innerHTML = `<a href="#" title="截图：按 面 (Polygon / AOI) 中范围最大的矩形裁剪，导出 PNG">📷</a>`;
+    const a = d.querySelector('a');
+    L.DomEvent.disableClickPropagation(d);
+    L.DomEvent.on(a,'click',ev=>{
+      L.DomEvent.preventDefault(ev);
+      if(a.classList.contains('active')) return;   // 正在截图
+      takeScreenshot(a).catch(e=>{ a.classList.remove('active'); alert('截图失败：'+e.message); console.error(e); });
+    });
+    return d;
+  }
+});
+map.addControl(new ShotCtl());
 </script>
 </body>
 </html>
