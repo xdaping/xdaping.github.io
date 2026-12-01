@@ -153,8 +153,8 @@ const baseLayers = {
         { subdomains:['1','2','3','4'], maxZoom:18, attribution:'高德卫星' }),
 };
 
-const map = L.map('map', { center:[39.5, -98.35], zoom:4, layers:[baseLayers.gmap] });
-let currentBase = baseLayers.gmap;
+const map = L.map('map', { center:[39.5, -98.35], zoom:4, layers:[baseLayers.osm] });
+let currentBase = baseLayers.osm;
 // 默认视野：美国本土全境
 const US_BOUNDS = L.latLngBounds([24.4, -125.0], [49.4, -66.9]);
 map.fitBounds(US_BOUNDS);
@@ -173,9 +173,9 @@ const Panel = L.Control.extend({
     const d = L.DomUtil.create('div','layer-panel');
     d.innerHTML = `
       <label><input type="radio" name="base" value="gsat">谷歌卫星</label>
-      <label><input type="radio" name="base" value="gmap" checked>谷歌路网</label>
+      <label><input type="radio" name="base" value="gmap">谷歌路网</label>
       <label><input type="radio" name="base" value="esri">OpenStreet卫星</label>
-      <label><input type="radio" name="base" value="osm">OpenStreet路网</label>
+      <label><input type="radio" name="base" value="osm" checked>OpenStreet路网</label>
       <label><input type="radio" name="base" value="amap">高德路网</label>
       <label><input type="radio" name="base" value="amapSat">高德卫星</label>
       <div class="sep"></div>
