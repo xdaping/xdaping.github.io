@@ -377,10 +377,15 @@ function splitLabel(row){
 // 一行里有多个 WKT 几何（如 "[LINESTRING (...), LINESTRING (...)]"）时按关键字切开
 const splitWkt = body => body.split(/(?=\b(?:MULTI)?(?:POINT|LINESTRING|POLYGON)\b)/i).filter(s=>WKT_KW.test(s) || s.trim());
 const escHtml = s => s.replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// 切成行；只要有一行是 WKT，就忽略没有 WKT 关键字的行（夹在中间的日志/说明文字）
+function textRows(text, sep){
+  const rows=text.split(sep).map(s=>s.trim()).filter(Boolean);
+  return rows.some(r=>WKT_KW.test(r)) ? rows.filter(r=>WKT_KW.test(r)) : rows;
+}
 // 解析点文本
 function parsePointsText(text){
   const pts=[];
-  text.split(/[;\n]/).map(s=>s.trim()).filter(Boolean).forEach(line=>{
+  textRows(text, /[;\n]/).forEach(line=>{
     const n=nums(splitLabel(line).body);
     // 一行可能含多个 POINT 或多组坐标
     for(let i=0;i+1<n.length;i+=2) pts.push(toLatLng(n[i],n[i+1]));
@@ -390,7 +395,7 @@ function parsePointsText(text){
 // 解析线文本：每行一条线（WKT 内可能含多段，用括号分组）
 function parseLinesText(text){
   const lines=[];
-  text.split(/\n/).map(s=>s.trim()).filter(Boolean).forEach(line=>{
+  textRows(text, /\n/).forEach(line=>{
     const { label, body } = splitLabel(line);
     const add = c => { if(c.length>=2){ if(label) c.label=label; lines.push(c); } };
     splitWkt(body).forEach(row=>{
@@ -409,7 +414,7 @@ function parseLinesText(text){
 // 解析面文本：每行一个多边形（可含多个环）
 function parsePolysText(text){
   const polys=[];
-  text.split(/\n/).map(s=>s.trim()).filter(Boolean).forEach(line=>{
+  textRows(text, /\n/).forEach(line=>{
     const { label, body } = splitLabel(line);
     splitWkt(body).forEach(row=>{
       const rings=[];
